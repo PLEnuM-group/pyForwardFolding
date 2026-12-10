@@ -16,6 +16,9 @@ class BinnedExpectation:
         binning (AbstractBinning): The binning used to create the histogram.
         binned_factors (Optional[List[AbstractBinnedFactor]]): Factors to be added to the histogram.
         lifetime (float): Lifetime of the binned expectation.
+        hist_factors_once (bool): If True, every binned factor is added once per histogram.
+            If False (default, old behaviour), it is added once per (dataset, model) pair,
+            i.e. n_pairs times for histograms with several pairs.
     """
 
     def __init__(
@@ -26,14 +29,16 @@ class BinnedExpectation:
         data_key: Optional[str]=None,
         binned_factors: Optional[List[AbstractBinnedFactor]] = None,
         lifetime: float = 1.0,
+        hist_factors_once: bool = False,
     ):
         self.name = name
         self.dskey_model_pairs = dskey_model_pairs
         self.models = [model for _, model in dskey_model_pairs]
         self.binning = binning
-        self.data_key=data_key 
+        self.data_key=data_key
         self.binned_factors = binned_factors if binned_factors is not None else []
         self.lifetime = lifetime
+        self.hist_factors_once = hist_factors_once
 
     @property
     def required_variables(self) -> Set[str]:
@@ -89,6 +94,7 @@ class BinnedExpectation:
 
         hist = backend.zeros(self.binning.hist_dims)
         hist_ssq = backend.zeros(self.binning.hist_dims)
+        input_variables = {}
 
         for model_dskey, model in self.dskey_model_pairs:
             if model_dskey not in datasets:
@@ -115,12 +121,12 @@ class BinnedExpectation:
                 * self.lifetime
             )
             hist_ssq += (
-                self.binning.build_histogram(model_dskey, weight_sq, binning_variables)
+                self.binning.build_histogram_ssq(model_dskey, weight_sq, binning_variables)
                 * self.lifetime**2
             )
 
-            # Add contributions from binned factors
-            for factor in self.binned_factors:
+            # Add contributions from binned factors (old behaviour: once per pair)
+            for factor in ([] if self.hist_factors_once else self.binned_factors):
                 # TODO: Update logic. Do we want to store the bin edges in the factor?
 
                 # if isinstance(self.binning, RectangularBinning):
@@ -139,6 +145,15 @@ class BinnedExpectation:
                     input_variables,
                     parameter_values,
                 )
+                hist += hist_add * self.lifetime
+                if hist_ssq_add is not None:
+                    hist_ssq += hist_ssq_add * self.lifetime**2
+
+        # hist_factors_once: add every binned factor exactly once per histogram
+        # (no binned factor uses input_variables; the last pair's are passed for the interface)
+        if self.hist_factors_once:
+            for factor in self.binned_factors:
+                hist_add, hist_ssq_add = factor.evaluate(input_variables, parameter_values)
                 hist += hist_add * self.lifetime
                 if hist_ssq_add is not None:
                     hist_ssq += hist_ssq_add * self.lifetime**2

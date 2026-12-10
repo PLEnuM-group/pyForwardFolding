@@ -95,6 +95,8 @@ def analysis_from_config(config: Union[str, dict]) -> Analysis:
             binning=binning,
             binned_factors=hist_factors,
             lifetime=lifetime,
+            # optional: add hist_factors once per histogram instead of once per model pair
+            hist_factors_once=bool(hist_config.get("hist_factors_once", False)),
         )
 
         print(binned_expectations)

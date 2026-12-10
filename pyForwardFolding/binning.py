@@ -76,6 +76,15 @@ class AbstractBinning:
     ) -> Array:
         raise NotImplementedError
 
+    def build_histogram_ssq(
+        self,
+        ds_key: str,
+        weights_sq: Array,
+        binning_variables: Tuple[Array, ...],
+    ) -> Array:
+        """Histogram of the squared weights (MC uncertainty). Default: same as build_histogram."""
+        return self.build_histogram(ds_key, weights_sq, binning_variables)
+
     def __repr__(self):
         """
         String representation of the AbstractBinning object.
@@ -332,9 +341,19 @@ class RectangularBinningExtended(RectangularBinning):
         bin_edges_n1d: Array,
         bin_indices_dict: Optional[Dict[str, List[Tuple[int]]]] = None,
         mask_dict: Optional[Dict[str, Any]] = None,
+        extend_ssq: str = "column",
     ):
         super().__init__(bin_variables, bin_edges, bin_indices_dict, mask_dict)
 
+        # MC uncertainty in the extended dimension (n = number of extended bins):
+        #   "column"  (default): ssq per bin = sum(w^2) / n   -> the n bins sum to the correct
+        #                        variance of the ND bin (each bin has N_eff of the ND bin / n)
+        #   "per_bin": ssq per bin = sum((w / n)^2)           -> every event counted once per bin with
+        #                        weight w / n (as RA oversampling / NNMFit Binning_2D_to_3D); the
+        #                        correlation between the n bins is ignored by the likelihood
+        if extend_ssq not in ("column", "per_bin"):
+            raise ValueError(f"extend_ssq must be 'column' or 'per_bin', got {extend_ssq!r}")
+        self.extend_ssq = extend_ssq
         self.bin_edges_n1d = bin_edges_n1d
         self._hist_dims = tuple(len(edges) - 1  for edges in [*self.bin_edges, self.bin_edges_n1d])
 
@@ -362,7 +381,8 @@ class RectangularBinningExtended(RectangularBinning):
             else:
                 raise ValueError(f"Unknown binning type: {bin_type}")
 
-        return cls(tuple(bin_variables), tuple(bin_edges),bin_edges_n1d)
+        return cls(tuple(bin_variables), tuple(bin_edges), bin_edges_n1d,
+                   extend_ssq=config.get("extend_ssq", "column"))
 
     def build_histogram(
         self,
@@ -394,3 +414,15 @@ class RectangularBinningExtended(RectangularBinning):
             total_repeat_length=self.bin_edges_n1d.shape[0] - 1,
         )
         return histogram_n1d
+
+    def build_histogram_ssq(
+        self,
+        ds_key: str,
+        weights_sq: Array,
+        binning_variables: Tuple[Array, ...],
+    ) -> Array:
+        """Histogram of the squared weights, see extend_ssq."""
+        hist = self.build_histogram(ds_key, weights_sq, binning_variables)
+        if self.extend_ssq == "per_bin":
+            hist = hist / (self.bin_edges_n1d.shape[0] - 1)
+        return hist
