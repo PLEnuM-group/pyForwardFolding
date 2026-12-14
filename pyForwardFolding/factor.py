@@ -1889,6 +1889,140 @@ class FlowStormSurrogate(AbstractUnbinnedFactor):
             log_w = log_w + factor * columns[column]
         return backend.exp(log_w)
 
+class ProjectedGalacticDisk(AbstractUnbinnedFactor):
+    """
+    Sky profile of an axisymmetric Galactic disk population as seen from the Sun.
+
+    Projects n(R, z) ∝ (R/r_sun)^alpha * exp(-beta (R - r_sun)/r_sun) * exp(-|z|/h) along the
+    line of sight, normalized to unit integral over the sky [sr^-1]. The map is computed once
+    at construction and interpolated per event. Intended to be multiplied with a spectral
+    factor (e.g. `PowerLawFlux`).
+
+    No parameters required by this factor.
+    Variables required by this factor are: `true_lat` and `true_lon` (radians).
+
+    Args:
+        name (str): Identifier for the factor.
+        radial_profile (str): "green2015", "case_bhattacharya", "lorimer2006" or "custom".
+        alpha (float): Radial power-law index (required for "custom").
+        beta (float): Radial exponential index (required for "custom").
+        scale_height (float): Exponential scale height in kpc.
+        r_sun (float): Galactocentric radius of the Sun in kpc.
+        r_max (float): Outer edge of the disk in kpc.
+        min_distance (float): Ignore sources closer than this distance in kpc.
+        param_mapping (dict): Dictionary mapping factor parameter names to names in the parameter dictionary.
+    """
+
+    RADIAL_PROFILES = {
+        "green2015": (1.09, 3.87),
+        "case_bhattacharya": (2.0, 3.53),
+        "lorimer2006": (1.9, 5.0),
+    }
+    PI = 3.141592653589793
+    N_LON = 361
+    N_LAT = 400
+    N_LOS = 300
+
+    def __init__(
+        self,
+        name: str,
+        radial_profile: str = "green2015",
+        alpha: float | None = None,
+        beta: float | None = None,
+        scale_height: float = 0.1,
+        r_sun: float = 8.5,
+        r_max: float = 20.0,
+        min_distance: float = 0.0,
+        param_mapping: dict[str, str] | None = None,
+    ):
+        super().__init__(name, param_mapping)
+
+        if radial_profile == "custom":
+            if alpha is None or beta is None:
+                raise ValueError("radial_profile 'custom' requires alpha and beta.")
+        elif radial_profile not in self.RADIAL_PROFILES:
+            raise ValueError(f"Unknown radial_profile '{radial_profile}'.")
+        preset = self.RADIAL_PROFILES.get(radial_profile, (None, None))
+        self.alpha = preset[0] if alpha is None else alpha
+        self.beta = preset[1] if beta is None else beta
+        self.scale_height = scale_height
+        self.r_sun = r_sun
+        self.r_max = r_max
+        self.min_distance = min_distance
+
+        self.factor_parameters: list[str] = []
+        self.req_vars: list[str] = ["true_lat", "true_lon"]
+
+        self.lon_grid, self.lat_grid, self.sky_map = self._compute_sky_map()
+
+    @classmethod
+    def construct_from(cls, config: dict[str, Any]) -> "ProjectedGalacticDisk":
+        param_mapping = config.get("param_mapping", None)
+        return ProjectedGalacticDisk(
+            name=config["name"],
+            radial_profile=config.get("radial_profile", "green2015"),
+            alpha=config.get("alpha", None),
+            beta=config.get("beta", None),
+            scale_height=config.get("scale_height", 0.1),
+            r_sun=config.get("r_sun", 8.5),
+            r_max=config.get("r_max", 20.0),
+            min_distance=config.get("min_distance", 0.0),
+            param_mapping=param_mapping,
+        )
+
+    def _compute_sky_map(self):
+        def trapezoid(y, x):
+            return backend.sum(0.5 * (y[..., 1:] + y[..., :-1]) * backend.diff(x), axis=-1)
+
+        lon = backend.linspace(0.0, self.PI, self.N_LON)
+        t = 7.0 * backend.linspace(0.0, 1.0, self.N_LAT)
+        lat = 0.5 * self.PI * (backend.exp(t) - backend.exp(-t)) / (backend.exp(7.0) - backend.exp(-7.0))
+        u = (backend.exp(6.0 * backend.linspace(0.0, 1.0, self.N_LOS)) - 1.0) / (backend.exp(6.0) - 1.0)
+        s = self.min_distance + (self.r_sun + self.r_max - self.min_distance) * u
+
+        q = backend.reshape(backend.cos(lat), (1, -1, 1)) * backend.reshape(s, (1, 1, -1))
+        z = backend.abs(backend.reshape(backend.sin(lat), (1, -1, 1)) * backend.reshape(s, (1, 1, -1)))
+
+        @backend.compile
+        def los_integral(l):
+            R2 = (self.r_sun - q * backend.cos(l)) ** 2 + (q * backend.sin(l)) ** 2
+            log_density = (
+                0.5 * self.alpha * backend.log(R2 / self.r_sun**2)
+                - self.beta * (backend.sqrt(R2) - self.r_sun) / self.r_sun
+                - z / self.scale_height
+            )
+            return trapezoid(backend.where(R2 <= self.r_max**2, backend.exp(log_density), 0.0), s)
+
+        chunks = [los_integral(backend.reshape(lon[k : k + 19], (-1, 1, 1))) for k in range(0, self.N_LON, 19)]
+        sky_map = backend.reshape(backend.asarray(chunks), (self.N_LON, self.N_LAT))
+
+        # the grid covers one quadrant of the symmetric profile
+        norm = 4.0 * trapezoid(trapezoid(sky_map * backend.cos(lat), lat), lon)
+        return lon, lat, sky_map / norm
+
+    def evaluate(
+        self,
+        input_variables: dict[str, Array | float],
+        parameter_values: dict[str, float],
+    ) -> Array:
+        input_values = get_required_variable_values(self, input_variables)
+        abs_lon = backend.abs(backend.mod(input_values["true_lon"] + self.PI, 2.0 * self.PI) - self.PI)
+        abs_lat = backend.clip(backend.abs(input_values["true_lat"]), 0.0, 0.5 * self.PI)
+
+        i = backend.clip(backend.searchsorted(self.lon_grid, abs_lon) - 1, 0, self.N_LON - 2)
+        j = backend.clip(backend.searchsorted(self.lat_grid, abs_lat) - 1, 0, self.N_LAT - 2)
+        tx = (abs_lon - self.lon_grid[i]) / (self.lon_grid[i + 1] - self.lon_grid[i])
+        ty = (abs_lat - self.lat_grid[j]) / (self.lat_grid[j + 1] - self.lat_grid[j])
+
+        m = self.sky_map
+        return (
+            (1.0 - tx) * (1.0 - ty) * m[i, j]
+            + tx * (1.0 - ty) * m[i + 1, j]
+            + (1.0 - tx) * ty * m[i, j + 1]
+            + tx * ty * m[i + 1, j + 1]
+        )
+
+
 
 FACTORSTR_CLASS_MAPPING = {
     "PowerLawFlux": PowerLawFlux,
@@ -1913,4 +2047,5 @@ FACTORSTR_CLASS_MAPPING = {
     "BinnedSignalMixture": BinnedSignalMixture,
     "PerBinPolynomial": PerBinPolynomial,
     "FlowStormSurrogate": FlowStormSurrogate,
+    "ProjectedGalacticDisk": ProjectedGalacticDisk,
 }
