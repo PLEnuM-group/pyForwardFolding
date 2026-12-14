@@ -1780,6 +1780,115 @@ class BinnedSignalMixture(AbstractBinnedFactor):
 
         return tot_phi * mixed, mixed_fluct
 
+class FlowStormSurrogate(AbstractUnbinnedFactor):
+    """
+    Per-event detector-systematics weight from a FlowStorm surrogate fit
+    (fit_weight_surrogate.py), for any surrogate type:
+
+        weight = exp(log w(d)),   d = parameter - nominal   (physical units)
+
+        linear      log w = sum_i b_i d_i                        columns b__<sys>
+        quadratic   ... + sum_{i<=j} c_ij d_i d_j                 columns c__<sys>__<sys>
+        spline      log w = sum_i spline_i(d_i)                   columns s__<sys>__k<k>
+                    (natural cubic spline through log w at the knots, linear beyond them)
+
+    Terms, nominal values and knots come from the surrogate's surrogate_meta.json.
+    The per-event coefficients are dataset columns with the same names as in the
+    coefficient file (add them with add_coefs_to_pyff_dataset.py, and list each
+    one in the dataset's param_mapping). The factor's parameters are the
+    surrogate's systematics (ice_abs, dom_eff, ...); rename them with
+    param_mapping as usual.
+
+    Config:
+      - name: "detector_sys"
+        type: "FlowStormSurrogate"
+        meta_path: "/path/to/weight_surrogate_spline_f1/surrogate_meta.json"
+    """
+
+    def __init__(self, name: str, meta_path: str, param_mapping: dict[str, str] | None = None):
+        import json
+
+        super().__init__(name, param_mapping)
+        with open(meta_path) as f:
+            meta = json.load(f)
+        self.systematics = list(meta["sys_params"])
+        self.nominal = dict(zip(self.systematics, meta["nominal"]))
+
+        # one entry per surrogate term: (kind, column, systematic(s) / spline piece)
+        self.terms = []
+        for term, column in zip(meta["terms"], meta["columns"]):
+            if term[0] == "s":                                   # ["s", j, k, knots]
+                _, j, k, knots = term
+                self.terms.append(("spline", column, self.systematics[j], self._spline_piece(knots, k)))
+            elif len(term) == 1:                                 # [i]
+                self.terms.append(("linear", column, self.systematics[term[0]]))
+            else:                                                # [i, j]
+                self.terms.append(("product", column, self.systematics[term[0]], self.systematics[term[1]]))
+
+        self.req_vars = list(meta["columns"])
+        self.factor_parameters = self.systematics
+
+    @classmethod
+    def construct_from(cls, config: dict[str, Any]) -> "FlowStormSurrogate":
+        return cls(
+            name=config["name"],
+            meta_path=config["meta_path"],
+            param_mapping=config.get("param_mapping", None),
+        )
+
+    @staticmethod
+    def _spline_piece(knots, k):
+        """The natural cubic spline that is 1 at knot k and 0 at all other knots, as
+        piecewise cubic coefficients, plus its value and slope at both ends (for the
+        linear continuation beyond the outer knots)."""
+        import numpy as np
+        from scipy.interpolate import CubicSpline
+
+        x = np.asarray(knots, dtype=float)
+        spline = CubicSpline(x, np.eye(len(x))[k], bc_type="natural")
+        slope = spline.derivative()
+        return {"knots": x, "coef": spline.c,
+                "left": (float(spline(x[0])), float(slope(x[0]))),
+                "right": (float(spline(x[-1])), float(slope(x[-1])))}
+
+    @staticmethod
+    def _spline_value(piece, d):
+        """Value of that spline at d. Only arithmetic and comparisons: works for a
+        traced parameter, so the factor stays differentiable."""
+        x, c = piece["knots"], piece["coef"]
+        value = 0.0
+        for m in range(len(x) - 1):
+            t = d - x[m]
+            cubic = ((c[0, m] * t + c[1, m]) * t + c[2, m]) * t + c[3, m]
+            is_last = m == len(x) - 2
+            inside = (d >= x[m]) * ((d <= x[m + 1]) if is_last else (d < x[m + 1]))
+            value = value + inside * cubic
+        (v0, s0), (v1, s1) = piece["left"], piece["right"]
+        value = value + (d < x[0]) * (v0 + s0 * (d - x[0]))
+        value = value + (d > x[-1]) * (v1 + s1 * (d - x[-1]))
+        return value
+
+    def evaluate(
+        self,
+        input_variables: dict[str, float | Array],
+        parameter_values: dict[str, float],
+    ) -> Array:
+        columns = get_required_variable_values(self, input_variables)
+        params = get_parameter_values(self, parameter_values)
+        d = {s: params[s] - self.nominal[s] for s in self.systematics}
+
+        log_w = backend.zeros(columns[self.req_vars[0]].shape)
+        for term in self.terms:
+            kind, column = term[0], term[1]
+            if kind == "linear":
+                factor = d[term[2]]
+            elif kind == "product":
+                factor = d[term[2]] * d[term[3]]
+            else:
+                factor = self._spline_value(term[3], d[term[2]])
+            log_w = log_w + factor * columns[column]
+        return backend.exp(log_w)
+
 
 FACTORSTR_CLASS_MAPPING = {
     "PowerLawFlux": PowerLawFlux,
@@ -1803,4 +1912,5 @@ FACTORSTR_CLASS_MAPPING = {
     "ScaledTemplate": ScaledTemplate,
     "BinnedSignalMixture": BinnedSignalMixture,
     "PerBinPolynomial": PerBinPolynomial,
+    "FlowStormSurrogate": FlowStormSurrogate,
 }
