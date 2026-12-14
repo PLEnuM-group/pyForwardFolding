@@ -2023,6 +2023,59 @@ class ProjectedGalacticDisk(AbstractUnbinnedFactor):
         )
 
 
+# Replaces SigmoidSelfVeto in pyForwardFolding/factor.py (keep its entry in FACTORSTR_CLASS_MAPPING).
+# The names of the per-event variables are now set per instance in the config, like
+# ModelInterpolator's baseline_weight / alternative_weight, so the factor can be used once per
+# flux component. Without them it reads "eps0" and "s" as before.
+
+
+class SigmoidSelfVeto(AbstractUnbinnedFactor):
+    """
+    Self-veto passing fraction, parametrized per event as a sigmoid in `eps`.
+
+    Parameters required by this factor are: `eps`.
+    Variables required by this factor are the sigmoid's per-event midpoint and width, whose
+    names are set per instance (e.g. "eps0_conv" and "s_conv").
+
+    Args:
+        name (str): Identifier for the factor.
+        eps0 (str): Name of the per-event midpoint variable. Defaults to "eps0".
+        s (str): Name of the per-event width variable. Defaults to "s".
+        param_mapping (dict): Dictionary mapping factor parameter names to names in the parameter dictionary.
+    """
+
+    def __init__(
+        self,
+        name: str,
+        eps0: str = "eps0",
+        s: str = "s",
+        param_mapping: dict[str, str] | None = None,
+    ):
+        super().__init__(name, param_mapping)
+        self.eps0_key = eps0
+        self.s_key = s
+        self.factor_parameters = ["eps"]
+        self.req_vars = [self.eps0_key, self.s_key]
+
+    @classmethod
+    def construct_from(cls, config: dict[str, Any]) -> "SigmoidSelfVeto":
+        return SigmoidSelfVeto(
+            name=config["name"],
+            eps0=config.get("eps0", "eps0"),
+            s=config.get("s", "s"),
+            param_mapping=config.get("param_mapping", None),
+        )
+
+    def evaluate(
+        self,
+        input_variables: dict[str, Array | float],
+        parameter_values: dict[str, float],
+    ) -> Array:
+        input_values = get_required_variable_values(self, input_variables)
+        eps = get_parameter_values(self, parameter_values)["eps"]
+        z = (eps - input_values[self.eps0_key]) / input_values[self.s_key]
+        return backend.sigmoid(-z)  # 1 / (1 + exp(z)), numerically stable
+
 
 FACTORSTR_CLASS_MAPPING = {
     "PowerLawFlux": PowerLawFlux,
@@ -2048,4 +2101,5 @@ FACTORSTR_CLASS_MAPPING = {
     "PerBinPolynomial": PerBinPolynomial,
     "FlowStormSurrogate": FlowStormSurrogate,
     "ProjectedGalacticDisk": ProjectedGalacticDisk,
+    "SigmoidSelfVeto": SigmoidSelfVeto,
 }
