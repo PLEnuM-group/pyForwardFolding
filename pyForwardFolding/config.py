@@ -194,46 +194,53 @@ def dataset_from_config(config: Union[str, dict]) -> Dict[str, Dict[str, float]]
     
     return dataset
 
-def params_from_config(config: Union[str, dict]) -> Tuple[Dict[str, float],list]:
+def params_from_config(config: Union[str, dict]) -> Tuple[Dict[str, float], list]:
     """
     Creates a dict for model_parameters and priors from a config.
 
-    Args:
-        path (str): Path to the YAML configuration file.
+    Priors:
+      prior_bounds / prior_seeds                                 -> UniformPrior
+      prior_params_gauss / prior_bounds_gauss / prior_seeds_gauss -> GaussianUnivariatePrior
+      prior_multivariate (param_names, mean, cov, seeds, bounds)  -> GaussianMultiVariatePrior
 
-    Returns:
-        model_parameters: dict containing model parameters extracted from the config
-        priors: list of prior objects extracted from the config
+    A parameter belongs in exactly one of them.
     """
-    from .likelihood import UniformPrior, GaussianUnivariatePrior
+    from .likelihood import UniformPrior, GaussianUnivariatePrior, GaussianMultiVariatePrior
 
     conf = _load_config(config)
 
-    prior_bounds = {
-        k: (float(v[0]), float(v[1]))
-        for k, v in conf["prior_bounds"].items()
-    }
-    prior_seeds = conf["prior_seeds"]
+    def to_bounds(section):
+        return {k: (float(v[0]), float(v[1])) for k, v in section.items()}
 
-    if "prior_bounds_gauss" in conf and conf["prior_bounds_gauss"]:
-        prior_bounds_gauss = {
-            k: (float(v[0]), float(v[1]))
-            for k, v in conf["prior_bounds_gauss"].items()
-        }
-        prior_params_gauss = {
-            k: (float(v[0]), float(v[1]))
-            for k, v in conf["prior_params_gauss"].items()
-        }
-        prior_seeds_gauss = conf["prior_seeds_gauss"]
-        priors= [
-            UniformPrior(prior_seeds, prior_bounds),
-            GaussianUnivariatePrior(prior_params_gauss, prior_seeds_gauss, prior_bounds_gauss)
-        ]
-    else:
-        priors = [
-            UniformPrior(prior_seeds, prior_bounds)
-        ]
+    priors = [UniformPrior(conf["prior_seeds"], to_bounds(conf["prior_bounds"]))]
 
-    model_parameters = conf["model_parameters"]
-    
-    return model_parameters, priors
+    if conf.get("prior_bounds_gauss"):
+        priors.append(GaussianUnivariatePrior(
+            to_bounds(conf["prior_params_gauss"]),
+            conf["prior_seeds_gauss"],
+            to_bounds(conf["prior_bounds_gauss"]),
+        ))
+
+    mv = conf.get("prior_multivariate")
+    if mv:
+        names = list(mv["param_names"])
+        seeds = mv.get("seeds") or {n: float(m) for n, m in zip(names, mv["mean"])}
+        bounds = to_bounds(mv["bounds"]) if mv.get("bounds") else None
+        priors.append(GaussianMultiVariatePrior(
+            names,
+            backend.asarray(mv["mean"], dtype=float),
+            backend.asarray(mv["cov"], dtype=float),
+            {n: float(seeds[n]) for n in names},
+            bounds,
+        ))
+
+    # every parameter in exactly one prior
+    seen = {}
+    for p in priors:
+        for v in p.prior_variables:
+            if v in seen:
+                raise ValueError(f"parameter {v!r} is in two prior sections "
+                                 f"({type(seen[v]).__name__} and {type(p).__name__})")
+            seen[v] = p
+
+    return conf["model_parameters"], priors
