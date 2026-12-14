@@ -2191,6 +2191,98 @@ class PowerLawCutoffFlux(AbstractUnbinnedFactor):
             * backend.exp(exponent)
         )
         
+class PerEventComponent(AbstractBinnedFactor):
+    """
+    A per-event component (baseline weight times its factors), binned per event on every axis of
+    the histogram, the extended one included, and added to the histogram like a template.
+ 
+    Config, in a histogram's hist_factors:
+        - type: PerEventComponent
+          name: unresolved_tracks              # unique per histogram (key of its bin-index cache)
+          baseline_weight: baseline_weight     # per-event weight the factors multiply
+          extend_variable: right_acension_NF   # variable of the histogram's extended axis
+          factors: [...]                       # unbinned factor configs, as in the factors section
+ 
+    Parameters are those of the wrapped factors, each with its own param_mapping.
+    """
+ 
+    def __init__(
+        self,
+        name: str,
+        binning: AbstractBinning,
+        factors: list[AbstractUnbinnedFactor],
+        baseline_weight: str = "baseline_weight",
+        extend_variable: str | None = None,
+    ):
+        super().__init__(name, binning, None)
+        from .binning import RectangularBinning
+ 
+        self.factors = list(factors)
+        self.baseline_weight = baseline_weight
+        edges_extend = getattr(binning, "bin_edges_n1d", None)
+        if edges_extend is not None:  # RectangularBinningExtended: bin the extended axis too
+            if extend_variable is None:
+                raise ValueError(
+                    f"{name}: the histogram has an extended axis; set extend_variable to its variable"
+                )
+            variables = (*binning.bin_variables, extend_variable)
+            edges = (*binning.bin_edges, edges_extend)
+        else:
+            variables, edges = tuple(binning.bin_variables), tuple(binning.bin_edges)
+        self.event_binning = RectangularBinning(tuple(variables), tuple(edges))
+        if tuple(self.event_binning.hist_dims) != tuple(binning.hist_dims):
+            raise ValueError(
+                f"{name}: per-event binning {self.event_binning.hist_dims} does not match the "
+                f"histogram's {binning.hist_dims}"
+            )
+ 
+    @classmethod
+    def construct_from(
+        cls, config: dict[str, Any], binning: AbstractBinning
+    ) -> "PerEventComponent":
+        import copy  # the factor configs may be YAML aliases shared with the factors section
+ 
+        return PerEventComponent(
+            name=config["name"],
+            binning=binning,
+            factors=[AbstractUnbinnedFactor.construct_from(copy.deepcopy(f)) for f in config["factors"]],
+            baseline_weight=config.get("baseline_weight", "baseline_weight"),
+            extend_variable=config.get("extend_variable"),
+        )
+ 
+    @property
+    def parameter_mapping(self) -> dict[str, str]:
+        return {
+            f"{factor.name}.{internal}": exposed
+            for factor in self.factors
+            for internal, exposed in factor.parameter_mapping.items()
+        }
+ 
+    @property
+    def exposed_parameters(self) -> list[str]:
+        return list(dict.fromkeys(p for f in self.factors for p in f.exposed_parameters))
+ 
+    @property
+    def required_variables(self) -> list[str]:
+        variables = [self.baseline_weight, *self.event_binning.bin_variables]
+        for factor in self.factors:
+            variables += list(factor.required_variables)
+        return list(dict.fromkeys(variables))
+ 
+    def evaluate(
+        self,
+        input_variables: dict[str, Array | float],
+        parameter_values: dict[str, float],
+    ) -> tuple[Array, Array | None]:
+        weights = backend.asarray(input_variables[self.baseline_weight])
+        for factor in self.factors:  # as ModelComponent: baseline weight times every factor
+            weights = weights * factor.evaluate(input_variables, parameter_values)
+        variables = tuple(
+            backend.asarray(input_variables[v]) for v in self.event_binning.bin_variables
+        )
+        hist = self.event_binning.build_histogram(self.name, weights, variables)
+        hist_ssq = self.event_binning.build_histogram(self.name, weights * weights, variables)
+        return hist, hist_ssq
 
 FACTORSTR_CLASS_MAPPING = {
     "PowerLawFlux": PowerLawFlux,
@@ -2218,4 +2310,5 @@ FACTORSTR_CLASS_MAPPING = {
     "ProjectedGalacticDisk": ProjectedGalacticDisk,
     "SigmoidSelfVeto": SigmoidSelfVeto,
     "PowerLawCutoffFlux": PowerLawCutoffFlux,
+    "PerEventComponent": PerEventComponent,
 }
