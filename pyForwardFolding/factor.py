@@ -1,9 +1,8 @@
 import pickle
-from typing import Any, Dict, List, Optional, Tuple, Type, Union
+from typing import Any
 
 from .backend import Array, backend
 from .binning import AbstractBinning
-
 
 class AbstractFactor:
     """
@@ -13,7 +12,7 @@ class AbstractFactor:
     def __init__(
         self,
         name: str,
-        param_mapping: Optional[Dict[str, Union[str, float]]] = None,
+        param_mapping: dict[str, str | float] | None = None,
     ):
         """
         Initialize the factor with a name and parameter mapping.
@@ -35,15 +34,15 @@ class AbstractFactor:
         """
         self.name = name
         self.param_mapping = param_mapping
-        self.factor_parameters: List[str] = []
+        self.factor_parameters: list[str] = []
 
         # Split param_mapping entries into renames (str values) and fixed
         # constants (numeric values). Bools are explicitly excluded so that
         # accidental boolean entries are caught rather than silently
         # interpreted as 0/1 constants.
         if param_mapping is None:
-            self._renames: Dict[str, str] = {}
-            self.fixed_factor_params: Dict[str, float] = {}
+            self._renames: dict[str, str] = {}
+            self.fixed_factor_params: dict[str, float] = {}
         else:
             self._renames = {
                 k: v for k, v in param_mapping.items() if isinstance(v, str)
@@ -55,14 +54,14 @@ class AbstractFactor:
             }
 
     @property
-    def parameter_mapping(self) -> Dict[str, str]:
+    def parameter_mapping(self) -> dict[str, str]:
         """
         Mapping of *fittable* factor parameters (internal name -> exposed
         name). Parameters that were fixed via ``param_mapping`` (numeric
         value) are excluded; parameters not listed in the mapping default to
         identity (internal name == exposed name).
         """
-        result: Dict[str, str] = {}
+        result: dict[str, str] = {}
         for par in self.factor_parameters:
             if par in self.fixed_factor_params:
                 continue  # fixed -> not exposed
@@ -70,13 +69,13 @@ class AbstractFactor:
         return result
 
     @property
-    def exposed_parameters(self) -> List[str]:
+    def exposed_parameters(self) -> list[str]:
         return list(self.parameter_mapping.values())
 
     def evaluate(
         self,
-        input_variables: Dict[str, Union[Array, float]],
-        parameter_values: Dict[str, float],
+        input_variables: dict[str, Array | float],
+        parameter_values: dict[str, float],
     ) -> Any:
         raise NotImplementedError
 
@@ -144,7 +143,7 @@ class AbstractUnbinnedFactor(AbstractFactor):
     Abstract class for factors that operate on unbinned data.
     """
 
-    def __init__(self, name: str, param_mapping: Optional[Dict[str, str]] = None):
+    def __init__(self, name: str, param_mapping: dict[str, str] | None = None):
         """
         Initialize the unbinned factor with a name and parameter mapping.
         Args:
@@ -152,10 +151,10 @@ class AbstractUnbinnedFactor(AbstractFactor):
             param_mapping (dict): Dictionary mapping factor parameter names to names in the parameter dictionary.
         """
         super().__init__(name, param_mapping)
-        self.req_vars: List[str] = []
+        self.req_vars: list[str] = []
 
     @property
-    def required_variables(self) -> List[str]:
+    def required_variables(self) -> list[str]:
         """
         Get the required variables for the unbinned factor.
 
@@ -166,14 +165,14 @@ class AbstractUnbinnedFactor(AbstractFactor):
 
     def evaluate(
         self,
-        input_variables: Dict[str, Union[Array, float]],
-        parameter_values: Dict[str, float],
+        input_variables: dict[str, Array | float],
+        parameter_values: dict[str, float],
     ) -> Array:
         raise NotImplementedError
 
     @classmethod
     def construct_from(
-        cls: Type["AbstractUnbinnedFactor"], config: Dict[str, Any]
+        cls: type["AbstractUnbinnedFactor"], config: dict[str, Any]
     ) -> "AbstractUnbinnedFactor":
         factor_type = config.get("type")
         if factor_type is None:
@@ -248,7 +247,7 @@ class AbstractBinnedFactor(AbstractFactor):
         self,
         name: str,
         binning: AbstractBinning,
-        param_mapping: Optional[Dict[str, str]] = None,
+        param_mapping: dict[str, str] | None = None,
     ):
         """
         Initialize the AbstractBinnedFactor with a name, binning, and parameter mapping.
@@ -263,8 +262,8 @@ class AbstractBinnedFactor(AbstractFactor):
 
     @classmethod
     def construct_from(
-        cls: Type["AbstractBinnedFactor"],
-        config: Dict[str, Any],
+        cls: type["AbstractBinnedFactor"],
+        config: dict[str, Any],
         binning: AbstractBinning,
     ) -> "AbstractBinnedFactor":
         factor_type = config.get("type")
@@ -308,8 +307,8 @@ class AbstractBinnedFactor(AbstractFactor):
 
 def get_required_variable_values(
     factor: AbstractUnbinnedFactor,
-    input_variable_values: Dict[str, Union[Array, float]],
-) -> Dict[str, Union[Array, float]]:
+    input_variable_values: dict[str, Array | float],
+) -> dict[str, Array | float]:
     """
     Extract required variable values for a factor from the input dictionary.
 
@@ -325,8 +324,8 @@ def get_required_variable_values(
 
 
 def get_parameter_values(
-    factor: AbstractFactor, parameter_dict: Dict[str, float]
-) -> Dict[str, float]:
+    factor: AbstractFactor, parameter_dict: dict[str, float]
+) -> dict[str, float]:
     """
     Extract parameter values for a factor from the parameter dictionary.
 
@@ -367,18 +366,18 @@ class PowerLawFlux(AbstractUnbinnedFactor):
         name: str,
         pivot_energy: float,
         baseline_norm: float,
-        param_mapping: Optional[Dict[str, str]] = None,
+        param_mapping: dict[str, str] | None = None,
     ):
         super().__init__(name, param_mapping)
 
         self.pivot_energy = pivot_energy
         self.baseline_norm = baseline_norm
 
-        self.factor_parameters: List[str] = ["flux_norm", "spectral_index"]
-        self.req_vars: List[str] = ["true_energy"]
+        self.factor_parameters: list[str] = ["flux_norm", "spectral_index"]
+        self.req_vars: list[str] = ["true_energy"]
 
     @classmethod
-    def construct_from(cls, config: Dict[str, Any]) -> "PowerLawFlux":
+    def construct_from(cls, config: dict[str, Any]) -> "PowerLawFlux":
         param_mapping = config.get("param_mapping", None)
         return PowerLawFlux(
             name=config["name"],
@@ -389,8 +388,8 @@ class PowerLawFlux(AbstractUnbinnedFactor):
 
     def evaluate(
         self,
-        input_variables: Dict[str, Union[Array, float]],
-        parameter_values: Dict[str, float],
+        input_variables: dict[str, Array | float],
+        parameter_values: dict[str, float],
     ) -> Array:
         input_values = get_required_variable_values(self, input_variables)
         exposed_values = get_parameter_values(self, parameter_values)
@@ -409,11 +408,11 @@ class SignalMixture(AbstractUnbinnedFactor):
     def __init__(
         self,
         name: str,
-        weight_keys: List[str],
-        model_names: List[str],
+        weight_keys: list[str],
+        model_names: list[str],
         reference_model: str,
         normalize: bool = True,
-        param_mapping: Optional[Dict[str, str]] = None,
+        param_mapping: dict[str, str] | None = None,
     ):
         super().__init__(name, param_mapping)
 
@@ -440,7 +439,7 @@ class SignalMixture(AbstractUnbinnedFactor):
         ]
 
     @classmethod
-    def construct_from(cls, config: Dict[str, Any]) -> "SignalMixture":
+    def construct_from(cls, config: dict[str, Any]) -> "SignalMixture":
         return cls(
             name=config["name"],
             weight_keys=config["weight_keys"],
@@ -482,6 +481,7 @@ class SignalMixture(AbstractUnbinnedFactor):
             backend.zeros(mixed.shape)
         )
 
+
 class BrokenPowerLawFlux(AbstractUnbinnedFactor):
     """
     Factor that applies a broken power law flux model.
@@ -501,18 +501,18 @@ class BrokenPowerLawFlux(AbstractUnbinnedFactor):
         name: str,
         pivot_energy: float,
         baseline_norm: float,
-        param_mapping: Optional[Dict[str, str]] = None,
+        param_mapping: dict[str, str] | None = None,
     ):
         super().__init__(name, param_mapping)
 
         self.pivot_energy = pivot_energy
         self.baseline_norm = baseline_norm
 
-        self.factor_parameters: List[str] = ["flux_norm", "spectral_index_1", "spectral_index_2", "logEbreak"]
-        self.req_vars: List[str] = ["true_energy"]
+        self.factor_parameters: list[str] = ["flux_norm", "spectral_index_1", "spectral_index_2", "logEbreak"]
+        self.req_vars: list[str] = ["true_energy"]
 
     @classmethod
-    def construct_from(cls, config: Dict[str, Any]) -> "BrokenPowerLawFlux":
+    def construct_from(cls, config: dict[str, Any]) -> "BrokenPowerLawFlux":
         param_mapping = config.get("param_mapping", None)
         return BrokenPowerLawFlux(
             name=config["name"],
@@ -523,8 +523,8 @@ class BrokenPowerLawFlux(AbstractUnbinnedFactor):
 
     def evaluate(
         self,
-        input_variables: Dict[str, Union[Array, float]],
-        parameter_values: Dict[str, float],
+        input_variables: dict[str, Array | float],
+        parameter_values: dict[str, float],
     ) -> Array:
         input_values = get_required_variable_values(self, input_variables)
         exposed_values = get_parameter_values(self, parameter_values)
@@ -614,7 +614,7 @@ class GaisserZenithFactor(AbstractUnbinnedFactor):
         a_pi: float = 1.0,
         b_K: float = 1.0,
         earth_curvature: bool = True,
-        param_mapping: Optional[Dict[str, str]] = None,
+        param_mapping: dict[str, str] | None = None,
     ):
         super().__init__(name, param_mapping)
 
@@ -625,11 +625,11 @@ class GaisserZenithFactor(AbstractUnbinnedFactor):
         self.b_K = b_K
         self.earth_curvature = earth_curvature
 
-        self.factor_parameters: List[str] = ["kaon_pion_ratio"]
-        self.req_vars: List[str] = ["true_energy", "true_zenith"]
+        self.factor_parameters: list[str] = ["kaon_pion_ratio"]
+        self.req_vars: list[str] = ["true_energy", "true_zenith"]
 
     @classmethod
-    def construct_from(cls, config: Dict[str, Any]) -> "GaisserZenithFactor":
+    def construct_from(cls, config: dict[str, Any]) -> "GaisserZenithFactor":
         param_mapping = config.get("param_mapping", None)
         return GaisserZenithFactor(
             name=config["name"],
@@ -678,8 +678,8 @@ class GaisserZenithFactor(AbstractUnbinnedFactor):
 
     def evaluate(
         self,
-        input_variables: Dict[str, Union[Array, float]],
-        parameter_values: Dict[str, float],
+        input_variables: dict[str, Array | float],
+        parameter_values: dict[str, float],
     ) -> Array:
         input_values = get_required_variable_values(self, input_variables)
         exposed_values = get_parameter_values(self, parameter_values)
@@ -725,15 +725,15 @@ class FlavorRatio(AbstractUnbinnedFactor):
     def __init__(
         self,
         name: str,
-        param_mapping: Optional[Dict[str, str]] = None,
+        param_mapping: dict[str, str] | None = None,
     ):
         super().__init__(name, param_mapping)
 
-        self.factor_parameters: List[str] = ["nue_ratio","nutau_ratio"]
-        self.req_vars: List[str] = ["true_type"]
+        self.factor_parameters: list[str] = ["nue_ratio","nutau_ratio"]
+        self.req_vars: list[str] = ["true_type"]
 
     @classmethod
-    def construct_from(cls, config: Dict[str, Any]) -> "FlavorRatio":
+    def construct_from(cls, config: dict[str, Any]) -> "FlavorRatio":
         param_mapping = config.get("param_mapping", None)
         return FlavorRatio(
             name=config["name"],
@@ -742,8 +742,8 @@ class FlavorRatio(AbstractUnbinnedFactor):
 
     def evaluate(
         self,
-        input_variables: Dict[str, Union[Array, float]],
-        parameter_values: Dict[str, float],
+        input_variables: dict[str, Array | float],
+        parameter_values: dict[str, float],
     ) -> Array:
         input_values = get_required_variable_values(self, input_variables)
         exposed_values = get_parameter_values(self, parameter_values)
@@ -776,14 +776,14 @@ class FluxNorm(AbstractUnbinnedFactor):
         param_mapping (dict): Dictionary mapping factor parameter names to names in the parameter dictionary.
     """
 
-    def __init__(self, name: str, param_mapping: Optional[Dict[str, str]] = None):
+    def __init__(self, name: str, param_mapping: dict[str, str] | None = None):
         super().__init__(name, param_mapping)
 
         self.factor_parameters = ["flux_norm"]
         self.req_vars = []
 
     @classmethod
-    def construct_from(cls, config: Dict[str, Any]) -> "FluxNorm":
+    def construct_from(cls, config: dict[str, Any]) -> "FluxNorm":
         param_mapping = config.get("param_mapping", None)
         return FluxNorm(
             name=config["name"],
@@ -792,8 +792,8 @@ class FluxNorm(AbstractUnbinnedFactor):
 
     def evaluate(
         self,
-        input_variables: Dict[str, Union[Array, float]],
-        parameter_values: Dict[str, float],
+        input_variables: dict[str, Array | float],
+        parameter_values: dict[str, float],
     ) -> Array:
         exposed_values = get_parameter_values(self, parameter_values)
         flux_norm = exposed_values["flux_norm"]
@@ -821,7 +821,7 @@ class SegmentedPlane(AbstractUnbinnedFactor):
     def __init__(
         self,
         name,
-        param_mapping: Optional[Dict[str, str]] = None,
+        param_mapping: dict[str, str] | None = None,
         reference_energy: float = 1e3,
         baseline_flux: float = 1.0,
         segment_edges: list = [0.],
@@ -839,7 +839,7 @@ class SegmentedPlane(AbstractUnbinnedFactor):
         self.req_vars = ["true_energy", "true_lat", "true_lon"]
 
     @classmethod
-    def construct_from(cls, config: Dict[str, Any]) -> "SegmentedPlane":
+    def construct_from(cls, config: dict[str, Any]) -> "SegmentedPlane":
         param_mapping = config.get("param_mapping", None)
         return SegmentedPlane(
             name=config["name"],
@@ -913,15 +913,15 @@ class GalacticPlaneBox(AbstractUnbinnedFactor):
         self,
         name: str,
         height: float,
-        param_mapping: Optional[Dict[str, str]] = None,
+        param_mapping: dict[str, str] | None = None,
     ):
         super().__init__(name, param_mapping)
         self.height = height
-        self.factor_parameters: List[str] = []
-        self.req_vars: List[str] = ["true_lat"]
+        self.factor_parameters: list[str] = []
+        self.req_vars: list[str] = ["true_lat"]
 
     @classmethod
-    def construct_from(cls, config: Dict[str, Any]) -> "GalacticPlaneBox":
+    def construct_from(cls, config: dict[str, Any]) -> "GalacticPlaneBox":
         param_mapping = config.get("param_mapping", None)
         return GalacticPlaneBox(
             name=config["name"],
@@ -931,8 +931,8 @@ class GalacticPlaneBox(AbstractUnbinnedFactor):
 
     def evaluate(
         self,
-        input_variables: Dict[str, Union[Array, float]],
-        parameter_values: Dict[str, float],
+        input_variables: dict[str, Array | float],
+        parameter_values: dict[str, float],
     ) -> Array:
         input_values = get_required_variable_values(self, input_variables)
         true_lat = input_values["true_lat"]
@@ -961,7 +961,7 @@ class SnowstormGauss(AbstractUnbinnedFactor):
         sys_gauss_width,
         sys_sim_bounds,
         req_variable_name,
-        param_mapping: Optional[Dict[str, str]] = None,
+        param_mapping: dict[str, str] | None = None,
     ):
         super().__init__(name, param_mapping)
 
@@ -971,7 +971,7 @@ class SnowstormGauss(AbstractUnbinnedFactor):
         self.factor_parameters = ["scale"]
 
     @classmethod
-    def construct_from(cls, config: Dict[str, Any]) -> "SnowstormGauss":
+    def construct_from(cls, config: dict[str, Any]) -> "SnowstormGauss":
         param_mapping = config.get("param_mapping", None)
         return SnowstormGauss(
             name=config["name"],
@@ -1009,7 +1009,7 @@ class DeltaGamma(AbstractUnbinnedFactor):
     def __init__(
         self,
         name,
-        param_mapping: Optional[Dict[str, str]] = None,
+        param_mapping: dict[str, str] | None = None,
         reference_energy: float = 1.0,
     ):
         super().__init__(name, param_mapping)
@@ -1019,7 +1019,7 @@ class DeltaGamma(AbstractUnbinnedFactor):
         self.req_vars = ["true_energy"]
 
     @classmethod
-    def construct_from(cls, config: Dict[str, Any]) -> "DeltaGamma":
+    def construct_from(cls, config: dict[str, Any]) -> "DeltaGamma":
         param_mapping = config.get("param_mapping", None)
         return DeltaGamma(
             name=config["name"],
@@ -1056,16 +1056,16 @@ class ModelInterpolator(AbstractUnbinnedFactor):
         name: str,
         baseline_weight: str,
         alternative_weight: str,
-        param_mapping: Optional[Dict[str, str]] = None,
+        param_mapping: dict[str, str] | None = None,
     ):
         super().__init__(name, param_mapping)
         self.base_key = baseline_weight
         self.alt_key = alternative_weight
         self.req_vars = [self.base_key, self.alt_key]
-        self.factor_parameters: List[str] = ["lambda_int"]
+        self.factor_parameters: list[str] = ["lambda_int"]
 
     @classmethod
-    def construct_from(cls, config: Dict[str, Any]) -> "ModelInterpolator":
+    def construct_from(cls, config: dict[str, Any]) -> "ModelInterpolator":
         param_mapping = config.get("param_mapping", None)
         return ModelInterpolator(
             name=config["name"],
@@ -1076,8 +1076,8 @@ class ModelInterpolator(AbstractUnbinnedFactor):
 
     def evaluate(
         self,
-        input_variables: Dict[str, float | Array],
-        parameter_values: Dict[str, float],
+        input_variables: dict[str, float | Array],
+        parameter_values: dict[str, float],
     ) -> Array:
         input_values = get_required_variable_values(self, input_variables)
         exposed_values = get_parameter_values(self, parameter_values)
@@ -1103,7 +1103,6 @@ class ModelInterpolator(AbstractUnbinnedFactor):
 
         return result
 
-
 class GradientReweight(AbstractUnbinnedFactor):
     """
     Gradient reweight application. (e.g barr parameters)
@@ -1121,10 +1120,10 @@ class GradientReweight(AbstractUnbinnedFactor):
     def __init__(
         self,
         name: str,
-        gradient_key_mapping: Dict[str, str],
-        baseline_weight: Optional[str] = None,
-        base_value_dict: Optional[Dict[str, float]] = {},
-        param_mapping: Optional[Dict[str, str]] = None,
+        gradient_key_mapping: dict[str, str],
+        baseline_weight: str | None = None,
+        base_value_dict: dict[str, float] | None = {},
+        param_mapping: dict[str, str] | None = None,
     ):
         super().__init__(name, param_mapping)
         self.baseline_weight = baseline_weight
@@ -1137,7 +1136,7 @@ class GradientReweight(AbstractUnbinnedFactor):
         self.factor_parameters = list(self.grad_key_map.keys())
 
     @classmethod
-    def construct_from(cls, config: Dict[str, Any]) -> "GradientReweight":
+    def construct_from(cls, config: dict[str, Any]) -> "GradientReweight":
         param_mapping = config.get("param_mapping", None)
         baseline_weight = config.get("baseline_weight", None)
         base_value_dict = config.get("base_values", {})
@@ -1151,8 +1150,8 @@ class GradientReweight(AbstractUnbinnedFactor):
 
     def evaluate(
         self,
-        input_variables: Dict[str, float | Array],
-        parameter_values: Dict[str, float],
+        input_variables: dict[str, float | Array],
+        parameter_values: dict[str, float],
     ) -> Array:
         input_values = get_required_variable_values(self, input_variables)
         exposed_values = get_parameter_values(self, parameter_values)
@@ -1192,10 +1191,10 @@ class ClassifierGradientReweight(AbstractUnbinnedFactor):
     def __init__(
         self,
         name: str,
-        poly_features: List[Tuple[str, int]],
-        nominal_values: Dict[str, float],
+        poly_features: list[tuple[str, int]],
+        nominal_values: dict[str, float],
         gradient_col_template: str = "g_{param}_{order}",
-        param_mapping: Optional[Dict[str, str]] = None,
+        param_mapping: dict[str, str] | None = None,
     ):
         super().__init__(name, param_mapping)
         self.poly_features          = poly_features
@@ -1211,7 +1210,7 @@ class ClassifierGradientReweight(AbstractUnbinnedFactor):
         self.factor_parameters = list(dict.fromkeys(param for param, _ in poly_features))
 
     @classmethod
-    def construct_from(cls, config: Dict[str, Any]) -> "ClassifierGradientReweight":
+    def construct_from(cls, config: dict[str, Any]) -> "ClassifierGradientReweight":
         return cls(
             name                   = config["name"],
             poly_features          = [tuple(pf) for pf in config["poly_features"]],
@@ -1222,8 +1221,8 @@ class ClassifierGradientReweight(AbstractUnbinnedFactor):
 
     def evaluate(
         self,
-        input_variables: Dict[str, float | Array],
-        parameter_values: Dict[str, float],
+        input_variables: dict[str, float | Array],
+        parameter_values: dict[str, float],
     ) -> Array:
         input_values   = get_required_variable_values(self, input_variables)
         exposed_values = get_parameter_values(self, parameter_values)
@@ -1256,7 +1255,7 @@ class VetoThreshold(AbstractUnbinnedFactor):
         threshold_c,
         rescale_energy,
         anchor_energy,
-        param_mapping: Optional[Dict[str, str]] = None,
+        param_mapping: dict[str, str] | None = None,
     ):
         """
         Read fir coefficients as well as anchor energy [GeV]
@@ -1275,10 +1274,10 @@ class VetoThreshold(AbstractUnbinnedFactor):
         self.e_rescale = rescale_energy
         self.e_anchor = anchor_energy
         self.req_vars = [self.a, self.b, self.c]
-        self.factor_parameters: List[str] = ["e_threshold"]
+        self.factor_parameters: list[str] = ["e_threshold"]
 
     @classmethod
-    def construct_from(cls, config: Dict[str, Any]) -> "VetoThreshold":
+    def construct_from(cls, config: dict[str, Any]) -> "VetoThreshold":
         param_mapping = config.get("param_mapping", None)
         return VetoThreshold(
             name=config["name"],
@@ -1292,8 +1291,8 @@ class VetoThreshold(AbstractUnbinnedFactor):
 
     def evaluate(
         self,
-        input_variables: Dict[str, float | Array],
-        parameter_values: Dict[str, float],
+        input_variables: dict[str, float | Array],
+        parameter_values: dict[str, float],
     ) -> Array:
         input_values = get_required_variable_values(self, input_variables)
         exposed_values = get_parameter_values(self, parameter_values)
@@ -1330,7 +1329,7 @@ class FixedVeto(AbstractUnbinnedFactor):
     def __init__(self, 
                  name: str, 
                  passing_fraction: str,
-                 param_mapping: Optional[Dict[str, str]] = None):
+                 param_mapping: dict[str, str] | None = None):
         super().__init__(name, param_mapping)
 
         self.factor_parameters = []
@@ -1339,7 +1338,7 @@ class FixedVeto(AbstractUnbinnedFactor):
 
 
     @classmethod
-    def construct_from(cls, config: Dict[str, Any]) -> "FixedVeto":
+    def construct_from(cls, config: dict[str, Any]) -> "FixedVeto":
         param_mapping = config.get("param_mapping", None)
         return FixedVeto(
             name=config["name"],
@@ -1349,8 +1348,8 @@ class FixedVeto(AbstractUnbinnedFactor):
 
     def evaluate(
         self,
-        input_variables: Dict[str, Union[Array, float]],
-        parameter_values: Dict[str, float],
+        input_variables: dict[str, Array | float],
+        parameter_values: dict[str, float],
     ) -> Array:
         
         input_values = get_required_variable_values(self, input_variables)
@@ -1379,7 +1378,7 @@ class SoftCut(AbstractUnbinnedFactor):
         cut_variable: str,
         slope: float,
         cut_value: float,
-        param_mapping: Optional[Dict[str, str]] = None,
+        param_mapping: dict[str, str] | None = None,
     ):
         super().__init__(name, param_mapping)
 
@@ -1390,7 +1389,7 @@ class SoftCut(AbstractUnbinnedFactor):
         self.req_vars = [self.cut_variable]
 
     @classmethod
-    def construct_from(cls, config: Dict[str, Any]) -> "SoftCut":
+    def construct_from(cls, config: dict[str, Any]) -> "SoftCut":
         param_mapping = config.get("param_mapping", None)
         return SoftCut(
             name=config["name"],
@@ -1402,8 +1401,8 @@ class SoftCut(AbstractUnbinnedFactor):
 
     def evaluate(
         self,
-        input_variables: Dict[str, float | Array],
-        parameter_values: Dict[str, float],
+        input_variables: dict[str, float | Array],
+        parameter_values: dict[str, float],
     ) -> Array:
         input_values = get_required_variable_values(self, input_variables)
         #exposed_values = get_parameter_values(self, parameter_values)
@@ -1435,7 +1434,7 @@ class PerBinPolynomial(AbstractBinnedFactor):
         name: str,
         binning: AbstractBinning,
         coefficients: Array,
-        param_mapping: Optional[Dict[str, str]] = None,
+        param_mapping: dict[str, str] | None = None,
     ):
         super().__init__(name, binning, param_mapping)
 
@@ -1454,7 +1453,7 @@ class PerBinPolynomial(AbstractBinnedFactor):
 
     @classmethod
     def construct_from(
-        cls, config: Dict[str, Any], binning: AbstractBinning
+        cls, config: dict[str, Any], binning: AbstractBinning
     ) -> "PerBinPolynomial":
         
         coeffs_file = config.get("coefficients_file", None)
@@ -1474,8 +1473,8 @@ class PerBinPolynomial(AbstractBinnedFactor):
         )
 
     def evaluate(
-        self, input_variables, parameter_values: Dict[str, float]
-    ) -> Tuple[Array, Optional[Array]]:
+        self, input_variables, parameter_values: dict[str, float]
+    ) -> tuple[Array, Array | None]:
         """
         Evaluate the polynomial reweighting for each bin based on the input variables.
 
@@ -1516,12 +1515,12 @@ class SnowStormGradient(AbstractBinnedFactor):
         self,
         name: str,
         binning: AbstractBinning,
-        parameters: List[str],
-        gradient_names: List[str],
-        default: List[float],
-        split_values: List[float],
+        parameters: list[str],
+        gradient_names: list[str],
+        default: list[float],
+        split_values: list[float],
         gradient_pickle: str,
-        param_mapping: Optional[Dict[str, str]] = None,
+        param_mapping: dict[str, str] | None = None,
     ):
         """
         Parameters
@@ -1571,7 +1570,7 @@ class SnowStormGradient(AbstractBinnedFactor):
 
     @classmethod
     def construct_from(
-        cls, config: Dict[str, Any], binning: AbstractBinning
+        cls, config: dict[str, Any], binning: AbstractBinning
     ) -> "SnowStormGradient":
         return SnowStormGradient(
             name=config["name"],
@@ -1585,8 +1584,8 @@ class SnowStormGradient(AbstractBinnedFactor):
         )
 
     def evaluate(
-        self, input_variables, parameter_values: Dict[str, float]
-    ) -> Tuple[Array, Array]:
+        self, input_variables, parameter_values: dict[str, float]
+    ) -> tuple[Array, Array]:
         """
         Evaluate the systematic parameter gradient for the given
         detector configuration and the given exposed variables.
@@ -1622,7 +1621,7 @@ class ScaledTemplate(AbstractBinnedFactor):
         name: str,
         binning: AbstractBinning,
         template_file: str,
-        param_mapping: Optional[Dict[str, str]] = None,
+        param_mapping: dict[str, str] | None = None,
     ):
         super().__init__(name, binning, param_mapping)
 
@@ -1633,7 +1632,7 @@ class ScaledTemplate(AbstractBinnedFactor):
 
     @classmethod
     def construct_from(
-        cls, config: Dict[str, Any], binning: AbstractBinning
+        cls, config: dict[str, Any], binning: AbstractBinning
     ) -> "ScaledTemplate":
         return ScaledTemplate(
             name=config["name"],
@@ -1643,8 +1642,8 @@ class ScaledTemplate(AbstractBinnedFactor):
         )
 
     def evaluate(
-        self, input_variables, parameter_values: Dict[str, float]
-    ) -> Tuple[Array, Optional[Array]]:
+        self, input_variables, parameter_values: dict[str, float]
+    ) -> tuple[Array, Array | None]:
         exposed_values = get_parameter_values(self, parameter_values)
         template_norm = exposed_values["template_norm"]
 
@@ -1690,10 +1689,10 @@ class BinnedSignalMixture(AbstractBinnedFactor):
         self,
         name: str,
         binning: AbstractBinning,
-        template_files: Dict[str, str],
+        template_files: dict[str, str],
         reference_model: str,
         normalize: bool = True,
-        param_mapping: Optional[Dict[str, str]] = None,
+        param_mapping: dict[str, str] | None = None,
     ):
         super().__init__(name, binning, param_mapping)
 
@@ -1721,7 +1720,7 @@ class BinnedSignalMixture(AbstractBinnedFactor):
 
     @classmethod
     def construct_from(
-        cls, config: Dict[str, Any], binning: AbstractBinning
+        cls, config: dict[str, Any], binning: AbstractBinning
     ) -> "BinnedSignalMixture":
         return cls(
             name=config["name"],
@@ -1732,14 +1731,14 @@ class BinnedSignalMixture(AbstractBinnedFactor):
             param_mapping=config.get("param_mapping", None),
         )
 
-    def _ratio_mix(self, kappas: List[Any]) -> List[Any]:
+    def _ratio_mix(self, kappas: list[Any]) -> list[Any]:
         """Ratio parametrisation: kappa_i = N_i / N_ref, fractions sum to 1."""
         denom = sum(kappas) + backend.array(1.0)
         return [k / denom for k in kappas] + [backend.array(1.0) / denom]
 
     def evaluate(
-        self, input_variables, parameter_values: Dict[str, float]
-    ) -> Tuple[Array, Optional[Array]]:
+        self, input_variables, parameter_values: dict[str, float]
+    ) -> tuple[Array, Array | None]:
         exposed_values = get_parameter_values(self, parameter_values)
 
         tot_phi = exposed_values["tot_phi"]
