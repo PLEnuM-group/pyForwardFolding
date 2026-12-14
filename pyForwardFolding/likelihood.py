@@ -66,6 +66,44 @@ class GaussianUnivariatePrior(AbstractPrior):
         return llh
 
 
+class GaussianMultiVariatePrior(AbstractPrior):
+    def __init__(
+            self,
+            param_names: List[str],
+            mean: Array,
+            cov: Array,
+            prior_seeds: Dict[str, float],
+            prior_bounds: Optional[Dict[str, Tuple[float, float]]] = None,
+    ):
+        """
+        A multivarian Gaussian prior for parameters. 
+        Parameters can be correlated.
+        Note, this prior is not normalized, it only provides a log likelihood contribution.
+
+        Args:
+            param_names: Ordered list of parameter names included in this prior.
+            mean: Mean vector, shape (n,).
+            cov: Covariance matrix, shape (n, n). Must be positive semi-definite.
+            prior_seeds: Initial values for all parameters.
+            prior_bounds: Optional bounds for the parameters.
+
+        """
+
+        assert len(param_names) == len(mean) == cov.shape[0] == cov.shape[1], \
+            f"Dimension mismatch: {len(param_names)} params, mean shape {len(mean)}, cov shape {cov.shape}"
+
+        super().__init__(prior_seeds, prior_bounds)
+        self.param_names = param_names
+        self.mean = backend.array(mean)
+        self.cov = backend.array(cov)
+        # Pre-compute the inverse once — cheaper than re-inverting every call
+        self.cov_inv = backend.inv(self.cov)
+
+    def log_pdf(self, parameter_values: Dict[str, float]) -> float:
+        x = backend.array([parameter_values[p] for p in self.param_names])
+        delta = x - self.mean
+        return -0.5 * delta @ self.cov_inv @ delta
+
 class UniformPrior(AbstractPrior):
     def __init__(
         self,
@@ -222,7 +260,7 @@ class PoissonLikelihood(AbstractLikelihood):
         return llh
 
 
-class SAYLikelihood(AbstractLikelihood):
+class SAYEffectiveLikelihood(AbstractLikelihood):
     """
     Extension of the Poisson likelihood to account for limited MC statistics.
 
@@ -262,6 +300,72 @@ class SAYLikelihood(AbstractLikelihood):
             sanitized = backend.select(non_empty_expectation, comp_eval, 1e-8)
 
             alpha = sanitized**2 / sanitized_ssq + 1.0
+            beta = sanitized / sanitized_ssq
+
+            llh_eff = (
+                alpha * backend.log(beta)
+                + backend.gammaln(obs + alpha)
+                - backend.gammaln(obs + 1)
+                - (obs + alpha) * backend.log(1.0 + beta)
+                - backend.gammaln(alpha)
+            )
+
+            llh_poisson = (
+                -sanitized + obs * backend.log(sanitized) - backend.gammaln(obs + 1)
+            )
+
+            llh = backend.where(sanitized_ssq > 0, llh_eff, llh_poisson)
+
+            llh_sum = backend.where_sum(non_empty_expectation, llh, 0)
+
+            total_llh += llh_sum
+
+        for p in self.priors:
+            total_llh += p.log_pdf(parameter_values)
+        return total_llh
+
+
+
+class SAYMeanLikelihood(AbstractLikelihood):
+    """
+    Extension of the Poisson likelihood to account for limited MC statistics.
+
+    https://doi.org/10.48550/arXiv.1901.04645
+    """
+
+    def __init__(self, analysis: Analysis, priors: List[T]):
+        super().__init__(analysis, priors)
+
+    def llh(
+        self,
+        observed_data: Dict[str, Array],
+        datasets: Dict[str, Dict[str, Union[Array, float]]],
+        parameter_values: Dict[str, float],
+        empty_bins: str = "skip",
+    ) -> Array:
+        # Evaluate the analysis
+        ana_eval, ana_eval_ssq = self.analysis.evaluate(datasets, parameter_values)
+        total_llh = backend.array(0.0)
+
+        for comp_name, comp_eval in ana_eval.items():
+            obs = observed_data.get(comp_name)
+            if obs is None:
+                raise ValueError(f"No observed data for component '{comp_name}'")
+
+            non_empty_expectation = comp_eval > 0
+            # Handle empty bins
+            if empty_bins == "throw":
+                if not np.all(non_empty_expectation):
+                    raise ValueError(f"Empty bins in component '{comp_name}'")
+
+            comp_ssq = ana_eval_ssq[comp_name]
+            # Clip SSQ (which could be >mu^2 due to nuisance parameters)
+            comp_ssq = backend.clip(comp_ssq, 0, comp_eval**2)
+
+            sanitized_ssq = backend.select(comp_ssq > 0, comp_ssq, 1e-8)
+            sanitized = backend.select(non_empty_expectation, comp_eval, 1e-8)
+
+            alpha = sanitized**2 / sanitized_ssq # removed +1 
             beta = sanitized / sanitized_ssq
 
             llh_eff = (
