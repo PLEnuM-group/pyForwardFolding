@@ -2076,6 +2076,121 @@ class SigmoidSelfVeto(AbstractUnbinnedFactor):
         z = (eps - input_values[self.eps0_key]) / input_values[self.s_key]
         return backend.sigmoid(-z)  # 1 / (1 + exp(z)), numerically stable
 
+# Power law with an exponential cutoff, for pyForwardFolding/factor.py.
+#
+# Paste the class into pyForwardFolding/factor.py (after PowerLawFlux; it uses the same imports:
+# Any, Dict, List, Optional, Union, Array, backend, AbstractUnbinnedFactor,
+# get_required_variable_values, get_parameter_values) and register it in FACTORSTR_CLASS_MAPPING:
+#
+#     "PowerLawCutoffFlux": PowerLawCutoffFlux,
+#
+# Config example (cutoff exponent free, as parameter src_beta):
+#
+#   - name: src_spectrum
+#     type: PowerLawCutoffFlux
+#     pivot_energy: 1.0E+5
+#     baseline_norm: 0.5E-18
+#     param_mapping:
+#       flux_norm: src_norm
+#       spectral_index: src_index
+#       logEcut: src_logEcut
+#       cutoff_exponent: src_beta   # or a number to fix it, e.g. 1.0 (the default) or 0.5
+
+class PowerLawCutoffFlux(AbstractUnbinnedFactor):
+    """
+    Factor that applies a power law flux model with an exponential cutoff:
+
+        flux = baseline_norm * flux_norm * (E / pivot_energy)^(-spectral_index)
+               * exp(-(E / E_cut)^cutoff_exponent),        E_cut = 10**logEcut
+
+    E_cut is where the flux has dropped to 1/e of the power law, whatever the exponent; the
+    exponent sets how sharply it turns over there (1: exponential; < 1: softer, as for a
+    population of sources with a spread of cutoffs, or for neutrinos from pp interactions,
+    about 0.5; > 1: sharper).
+
+    By default flux_norm normalizes the power law before the cutoff: it is the flux at
+    pivot_energy only when E_cut is well above pivot_energy (at E_cut = pivot_energy the flux
+    there is flux_norm/e). For logEcut -> infinity the factor becomes PowerLawFlux.
+
+    With normalize_at_pivot, the cutoff is normalized at the pivot instead:
+
+        flux = baseline_norm * flux_norm * (E / pivot_energy)^(-spectral_index)
+               * exp(-[(E / E_cut)^cutoff_exponent - (pivot_energy / E_cut)^cutoff_exponent])
+
+    so baseline_norm * flux_norm is exactly the flux at pivot_energy, for every index and
+    cutoff. With the pivot near the energies the data constrain (the decorrelation energy),
+    flux_norm then stays of order one at low cutoffs instead of growing like
+    exp((E / E_cut)^cutoff_exponent). The spectra are the same; only flux_norm means
+    something else:
+        flux_norm(normalize_at_pivot) = flux_norm(default) * exp(-(pivot_energy / E_cut)^cutoff_exponent)
+
+    Parameters required by this factor are: `flux_norm`, `spectral_index`, `logEcut` and
+    `cutoff_exponent`. `cutoff_exponent` is fixed at 1 unless param_mapping maps it to a
+    parameter name (free) or to another number (fixed).
+    Variables required by this factor are: `true_energy`.
+
+    Args:
+        name (str): Identifier for the factor.
+        pivot_energy (float): Reference energy for the power law.
+        baseline_norm (float): Baseline normalization factor.
+        param_mapping (dict): Dictionary mapping factor parameter names to names in the parameter
+            dictionary (str) or to fixed values (number).
+        normalize_at_pivot (bool): Normalize the cutoff at pivot_energy, so that flux_norm is the
+            flux there (see above). Default False.
+    """
+
+    def __init__(
+        self,
+        name: str,
+        pivot_energy: float,
+        baseline_norm: float,
+        param_mapping: dict[str, str | float] | None = None,
+        normalize_at_pivot: bool = False,
+    ):
+        param_mapping = dict(param_mapping or {})
+        param_mapping.setdefault("cutoff_exponent", 1.0)  # exponential unless mapped
+        super().__init__(name, param_mapping)
+        self.pivot_energy = pivot_energy
+        self.baseline_norm = baseline_norm
+        self.normalize_at_pivot = bool(normalize_at_pivot)
+        self.factor_parameters: list[str] = ["flux_norm", "spectral_index", "logEcut", "cutoff_exponent"]
+        self.req_vars: list[str] = ["true_energy"]
+
+    @classmethod
+    def construct_from(cls, config: dict[str, Any]) -> "PowerLawCutoffFlux":
+        param_mapping = dict(config.get("param_mapping") or {})
+        if "cutoff_exponent" in config:  # also accept a fixed value as a config key
+            param_mapping.setdefault("cutoff_exponent", float(config["cutoff_exponent"]))
+        return PowerLawCutoffFlux(
+            name=config["name"],
+            pivot_energy=config["pivot_energy"],
+            baseline_norm=config["baseline_norm"],
+            param_mapping=param_mapping,
+            normalize_at_pivot=config.get("normalize_at_pivot", False),
+        )
+
+    def evaluate(
+        self,
+        input_variables: dict[str, Array | float],
+        parameter_values: dict[str, float],
+    ) -> Array:
+        input_values = get_required_variable_values(self, input_variables)
+        exposed_values = get_parameter_values(self, parameter_values)
+        true_energy = input_values["true_energy"]
+        flux_norm = exposed_values["flux_norm"]
+        spectral_index = exposed_values["spectral_index"]
+        e_cut = backend.power(10.0, exposed_values["logEcut"])
+        beta = exposed_values["cutoff_exponent"]
+        exponent = -backend.power(true_energy / e_cut, beta)
+        if self.normalize_at_pivot:  # one exp of the difference: no huge or tiny intermediates
+            exponent = exponent + backend.power(self.pivot_energy / e_cut, beta)
+        return (
+            flux_norm
+            * self.baseline_norm
+            * backend.power(true_energy / self.pivot_energy, -spectral_index)
+            * backend.exp(exponent)
+        )
+        
 
 FACTORSTR_CLASS_MAPPING = {
     "PowerLawFlux": PowerLawFlux,
@@ -2102,4 +2217,5 @@ FACTORSTR_CLASS_MAPPING = {
     "FlowStormSurrogate": FlowStormSurrogate,
     "ProjectedGalacticDisk": ProjectedGalacticDisk,
     "SigmoidSelfVeto": SigmoidSelfVeto,
+    "PowerLawCutoffFlux": PowerLawCutoffFlux,
 }
