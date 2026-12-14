@@ -397,6 +397,9 @@ class JAXBackend:
         """
         self.rng_key = jax.random.PRNGKey(rng_seed)
 
+    def set_rng(self, rng_seed: int = 0):
+        self.rng_key = jax.random.PRNGKey(rng_seed)
+
     def array(self, data: Any, dtype: Any = None) -> JAXArray:
         return jnp.array(data, dtype=dtype)
 
