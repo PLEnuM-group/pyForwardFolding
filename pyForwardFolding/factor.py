@@ -1115,37 +1115,35 @@ class GradientReweight(AbstractUnbinnedFactor):
         name (str): Identifier for the factor.
         gradient_key_mapping (dict): Dictionary mapping exposed variable names to gradient variable names.
         baseline_weight (str): Name of the baseline weight variable.
+        base_value_dict (dict, optional): Base value per parameter (default 0).
+        param_mapping (dict, optional): Mapping of parameter names.
     """
 
     def __init__(
         self,
         name: str,
         gradient_key_mapping: dict[str, str],
-        baseline_weight: str | None = None,
-        base_value_dict: dict[str, float] | None = {},
+        baseline_weight: str,
+        base_value_dict: dict[str, float] | None = None,
         param_mapping: dict[str, str] | None = None,
-    ):
+    ) -> None:
         super().__init__(name, param_mapping)
         self.baseline_weight = baseline_weight
         self.grad_key_map = gradient_key_mapping
-        self.base_value_dict = base_value_dict
-        if baseline_weight is not None:
-            self.req_vars = list(self.grad_key_map.values()) + [self.baseline_weight]
-        else:
-            self.req_vars = list(self.grad_key_map.values())
+        self.req_vars = [*self.grad_key_map.values(), self.baseline_weight]
         self.factor_parameters = list(self.grad_key_map.keys())
+        self.base_value_dict = base_value_dict if base_value_dict is not None else {}
+
+        self._eps = 1e-36
 
     @classmethod
     def construct_from(cls, config: dict[str, Any]) -> "GradientReweight":
-        param_mapping = config.get("param_mapping", None)
-        baseline_weight = config.get("baseline_weight", None)
-        base_value_dict = config.get("base_values", {})
-        return GradientReweight(
+        return cls(
             name=config["name"],
             gradient_key_mapping=config["gradient_key_mapping"],
-            baseline_weight=baseline_weight,
-            param_mapping=param_mapping,
-            base_value_dict=base_value_dict,
+            baseline_weight=config["baseline_weight"],
+            base_value_dict=config.get("base_values"),
+            param_mapping=config.get("param_mapping"),
         )
 
     def evaluate(
@@ -1155,14 +1153,18 @@ class GradientReweight(AbstractUnbinnedFactor):
     ) -> Array:
         input_values = get_required_variable_values(self, input_variables)
         exposed_values = get_parameter_values(self, parameter_values)
-        baseline = input_values.get(self.baseline_weight, 1.)
+        baseline = input_values.get(self.baseline_weight, 1.0)
         reweight = backend.array(baseline)
         for par in self.factor_parameters:
             par_gradient = input_variables[self.grad_key_map[par]]
             par_value = exposed_values[par]
-            base_value = self.base_values.get(par, 0)
+            base_value = self.base_value_dict.get(par, 0.0)
             reweight += (base_value - par_value) * par_gradient
-        return reweight / baseline
+
+        safe_baseline = backend.where(baseline > self._eps, baseline, backend.zeros(baseline.shape) + 1)
+        result = reweight / safe_baseline
+        return backend.where(baseline > self._eps, result, backend.zeros(result.shape))
+
 
 
 class ClassifierGradientReweight(AbstractUnbinnedFactor):
@@ -1758,10 +1760,11 @@ class BinnedSignalMixture(AbstractBinnedFactor):
 
         if self.normalize:
             ref_sum = backend.sum(hists[-1])
-            scale_factors = [
-                ref_sum / backend.sum(h) if backend.sum(h) > 0 else 1.0
-                for h in hists
-            ]
+            scale_factors = []
+            for h in hists:
+                h_sum = backend.sum(h)
+                safe_sum = backend.where(h_sum > 0, h_sum, backend.zeros(h_sum.shape)+1.0)
+                scale_factors.append(backend.where(h_sum > 0, ref_sum / safe_sum, backend.zeros(h_sum.shape)+1.0))
             hists  = [h * s for h, s in zip(hists, scale_factors)]
             flucts = [f * s if f is not None else None for f, s in zip(flucts, scale_factors)]
 
